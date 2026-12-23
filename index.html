@@ -314,7 +314,7 @@ function build(parts){
   const g=new G.BufferGeometry();g.setAttribute('position',new G.Float32BufferAttribute(P,3));g.setAttribute('color',new G.Float32BufferAttribute(K,3));g.computeVertexNormals();return g;
 }
 // Version lisse, pour les personnages : on garde les arrondis
-function smooth(parts){
+function smooth(parts){if(rWalk)parts=parts.filter(p=>{const q=p[2]||[0,0,0];return!(HS.has(p[0])||(Math.abs(q[1]-1.345)<.001&&Math.abs(q[2]+.42)<.001)||(p[0].type==='TorusGeometry'&&Math.abs(q[1]-.1)<.001))});
   const P=[],K=[],N=[],o=new G.Object3D();
   for(const[geo,col,pos=[0,0,0],rot=[0,0,0],sc=[1,1,1]]of parts){o.position.set(...pos);o.rotation.set(...rot);o.scale.set(...sc);o.updateMatrix();const g=(geo.index?geo.toNonIndexed():geo.clone()).applyMatrix4(o.matrix),a=g.attributes.position.array,n=g.attributes.normal.array,c=C(col);for(let i=0;i<a.length;i+=3){P.push(a[i],a[i+1],a[i+2]);N.push(n[i],n[i+1],n[i+2]);K.push(c.r,c.g,c.b)}}
   const g=new G.BufferGeometry();g.setAttribute('position',new G.Float32BufferAttribute(P,3));g.setAttribute('color',new G.Float32BufferAttribute(K,3));g.setAttribute('normal',new G.Float32BufferAttribute(N,3));return g;
@@ -325,7 +325,7 @@ const rocky=(r,seed)=>{const g=new G.IcosahedronGeometry(r,1),a=g.attributes.pos
 const starPts=(R,r)=>Array.from({length:10},(_,i)=>{const a=i*Math.PI/5+Math.PI/2,q=i%2?r:R;return[Math.cos(a)*q,Math.sin(a)*q]});
 const palm=(x,y,z,s)=>{const p=[[cyl(.16*s,.28*s,4.4*s,6),'#8a6238',[x,y+2*s,z],[0,0,.12]]];for(let i=0;i<7;i++){const a=i/7*TAU;p.push([flat([[0,0],[1.2*s,.5*s],[2.6*s,-.5*s],[1.2*s,.1*s]],.35*s),i%2?'#2f8f4a':'#3fae58',[x-.26*s,y+4.1*s,z],[0,a,0]])}return p};
 const post=c=>[[cyl(.5,.62,1.2),c,[0,.4,0]],[cyl(.12,.12,3.4,6),'#ffffff',[0,2.2,0]],[flat([[0,0],[1.5,.45],[0,.9]],.06),c,[0,3,0]]];
-const hull=(L,w,h)=>{const s=new G.Shape();s.moveTo(-w,-L/2);s.lineTo(w,-L/2);s.quadraticCurveTo(w*1.15,L*.15,0,L/2);s.quadraticCurveTo(-w*1.15,L*.15,-w,-L/2);return new G.ExtrudeGeometry(s,{depth:h,bevelEnabled:false}).rotateX(-Math.PI/2)};
+const HS=new WeakSet();let rWalk=0;const hull=(L,w,h)=>{const s=new G.Shape();s.moveTo(-w,-L/2);s.lineTo(w,-L/2);s.quadraticCurveTo(w*1.15,L*.15,0,L/2);s.quadraticCurveTo(-w*1.15,L*.15,-w,-L/2);const e=new G.ExtrudeGeometry(s,{depth:h,bevelEnabled:false}).rotateX(-Math.PI/2);HS.add(e);return e};
 const i0=x=>x*.7;
 const GEO={
  buoy:build([[cyl(.45,.95,1.5,12),'#f2453d',[0,.6,0]],[cyl(.64,.78,.42,12),'#ffffff',[0,.62,0]],[cyl(.08,.08,.7,6),'#06364a',[0,1.6,0]],[ball(.2),'#ffd23f',[0,2,0]]]),
@@ -686,7 +686,7 @@ const GLS=[()=>[],()=>[...[-1,1].flatMap(q=>[[ball(.042,14),'#14161c',[q*.052,1.
 const CL={};const fx=w=>{const o={};for(const k of['o','h','b','s','c','d','v','r'])o[k]=w&&SKIN[k][1][w[k]]?w[k]:0;o.x=cs(w&&w.x);return o};
 const lim=(o,n)=>{const k=Object.keys(o);if(k.length>n){if(o[k[0]].dispose)o[k[0]].dispose();delete o[k[0]]}};
 // Le personnage : vue de dos en course, de face dans le magasin et sur la carte
-function rider(w){w=fx(w);const k='r'+Object.values(w).join('-');if(CL[k])return CL[k];
+function rider(w){w=fx(w);const k='r'+Object.values(w).join('-')+(rWalk?'w':'');if(CL[k])return CL[k];
   if(w.r){const X=cx(w.x),B0=SKIN.b[1][w.b],b1=X[7]||B0[2],b2=X[8]||B0[3],b3=X[8]?X[7]||B0[2]:B0[4],R0=SKIN.r[1][w.r],g=smooth([[hull(1.75,.25,.05),b1,[0,.05,0]],[hull(1.5,.15,.056),b2,[0,.05,0]],[hull(.7,.06,.062),b3||b2,[0,.05,-.2]],
     [cyl(.018,.018,.72,12),'#1b2530',[0,1.345,-.42],[0,0,Math.PI/2]],...[-1,1].map(q=>[cyl(.022,.022,.12,12),q<0?'#f2453d':'#17b36b',[q*.31,1.345,-.42],[0,0,Math.PI/2]]),...CRE[w.r](X[0]||R0[2],X[2]||R0[3])]);
     g.scale(1+(X[12]-2)*.08,1+(X[11]-2)*.055,1+(X[12]-2)*.05);lim(CL,24);return CL[k]=g}
@@ -1173,9 +1173,12 @@ function isleBuild(v,w,pk){v=ilOk(v);while(isW.children.length)isW.remove(isW.ch
   const sand=new G.Mesh(build([[cyl(10.5,12,1.4,40),'#f3dc9b',[0,-.7,0]],[cyl(6.5,7,.3,32),'#86d16f',[0,.0,-7.2]]]),MAT);isW.add(sand);
   const hs=isMesh('h'+v.h,[3,4.8,6,7.5][v.h]);hs.position.set(0,0,-7.2);isW.add(hs);
   for(let i=0;i<ISN;i++){const k=v.s[i],[x,z]=isP(i);if(k){const m=isMesh(DEC[k][3],DEC[k][4]);m.position.set(x,0,z);m.rotation.y=(i*.7)%1-.5;isW.add(m)}}
-  try{const r=new G.Mesh(rider(w||sv.w),MAT);r.position.set(-1.9,0,-4.2);r.rotation.y=.4;isW.add(r);isW.userData.r=r}catch(e){}
+  try{rWalk=1;const r=new G.Mesh(rider(w||sv.w),MAT);r.position.set(-1.9,0,-4.2);isW.add(r);isW.userData.r=r}catch(e){}rWalk=0;
+  isW.userData.d=[0,1,2].map(i=>{const m=new G.Mesh(GEO.dolphin,MAT);m.scale.setScalar(1.1);isW.add(m);return m});
   const a=(w||sv.w).a;isW.userData.p=null;if(a>0){try{const p=new G.Mesh(big('pet'+a),MAT);p.position.set(1.8,0,-4);isW.add(p);isW.userData.p=p}catch(e){}}}
-function isleUp(dt){isT+=dt;const a=Math.sin(isT*.18)*.5;isC.position.set(Math.sin(a)*33,19,Math.cos(a)*33);isC.lookAt(0,-12.5,-1);const p=isW.userData.p;if(p){p.position.x=1.8+Math.sin(isT*.7)*2.4;p.position.z=-3.6+Math.sin(isT*1.3)*1.2;p.rotation.y=Math.cos(isT*.7)>0?Math.PI/2:-Math.PI/2;p.position.y=Math.abs(Math.sin(isT*6))*.15}}
+function isleUp(dt){isT+=dt;const a=Math.sin(isT*.18)*.5;isC.position.set(Math.sin(a)*33,19,Math.cos(a)*33);isC.lookAt(0,-12.5,-1);
+  const r=isW.userData.r;if(r){const u=isT*.32,x=Math.sin(u)*5.2,z=-1.2+Math.sin(u*2)*2.2,vx=Math.cos(u)*5.2,vz=Math.cos(u*2)*4.4;r.position.set(x,Math.abs(Math.sin(isT*5.5))*.12,z);r.rotation.y=Math.atan2(vx,vz);r.rotation.z=Math.sin(isT*5.5)*.06}
+  for(const[i,m]of(isW.userData.d||[]).entries()){const T2=isT*.9+i*2.1,c=T2%3.2,j=c<1.6?c/1.6:0,an=i*2.2+isT*.12+(i===1?.0:0),R=14+i*1.2,ph=Math.PI*j;m.visible=j>0;m.position.set(Math.sin(an)*R,-1.4+Math.sin(ph)*3.4,Math.cos(an)*R);m.rotation.set(0,an+Math.PI/2,0);m.rotateX(Math.cos(ph)*.9)}const p=isW.userData.p;if(p){p.position.x=1.8+Math.sin(isT*.7)*2.4;p.position.z=-3.6+Math.sin(isT*1.3)*1.2;p.rotation.y=Math.cos(isT*.7)>0?Math.PI/2:-Math.PI/2;p.position.y=Math.abs(Math.sin(isT*6))*.15}}
 function isleGo(v,w){isleBuild(v,w);isleOn=true;$('menu').classList.add('isle')}
 let giftMsg=null,gfT=-9e9,frB=[],wbS=null;
 async function giftChk(){if(!net||!sv.tk||Date.now()-gfT<45e3)return;gfT=Date.now();const s0=scr,r=await rpc('gifts',{p_token:sv.tk});if(!Array.isArray(r)||!r.length)return;let t=0;for(const x of r)t+=clamp(x.n|0,0,200);sv.c+=t;sv.dirty=true;save();hi();flushQ();if(mode==='play')pop('🎁 Cadeau reçu : +'+t+' pièces','#ffe27a');else{giftMsg=r;if(mode==='menu'&&scr===s0&&!salon)home()}}
