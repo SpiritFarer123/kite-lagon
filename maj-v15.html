@@ -1,0 +1,105 @@
+<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Kite Lagon : mise à jour v15</title>
+<style>body{font:17px system-ui,sans-serif;margin:16px;background:#eef8fb;color:#06364a}button{font:700 20px system-ui;padding:14px 22px;border:0;border-radius:14px;background:#0d6f8c;color:#fff;width:100%}textarea{width:100%;height:40vh;font:12px monospace;margin-top:12px}#m{font-weight:700;color:#0a7a3a}</style></head><body>
+<h1>Mise à jour v15</h1><ol><li>Touche <b>Copier</b>.</li><li>Va sur <b>supabase.com</b>, ton projet, puis <b>SQL Editor</b>.</li><li>Colle, puis touche <b>Run</b>.</li></ol>
+<button id="b">Copier</button><p id="m" role="status"></p><textarea id="t" readonly>-- v15 : défis entre amis, chat d&#x27;équipe, tournoi d&#x27;équipes du week-end
+create table if not exists public.kite_dare(
+  id bigserial primary key, sender bigint not null references public.kite_players on delete cascade,
+  receiver bigint not null references public.kite_players on delete cascade, level int not null, score int not null,
+  got int, at timestamptz not null default now());
+create index if not exists kite_dare_receiver on public.kite_dare(receiver, at desc);
+create index if not exists kite_dare_sender on public.kite_dare(sender, at desc);
+create table if not exists public.kite_tchat(
+  id bigserial primary key, team bigint not null references public.kite_teams on delete cascade,
+  player bigint not null references public.kite_players on delete cascade, m int not null, at timestamptz not null default now());
+create index if not exists kite_tchat_team on public.kite_tchat(team, at desc);
+create table if not exists public.kite_tw(
+  wk date not null, team bigint not null references public.kite_teams on delete cascade, pts bigint not null default 0, primary key(wk, team));
+create table if not exists public.kite_tw_hit(
+  wk date not null, player bigint not null references public.kite_players on delete cascade, pts bigint not null default 0,
+  at timestamptz not null default now(), got boolean not null default false, primary key(wk, player));
+alter table public.kite_dare enable row level security;
+alter table public.kite_tchat enable row level security;
+alter table public.kite_tw enable row level security;
+alter table public.kite_tw_hit enable row level security;
+revoke all on public.kite_dare, public.kite_tchat, public.kite_tw, public.kite_tw_hit from anon, authenticated;
+
+-- Défier un ami : « bats mon score sur ce lieu avant demain »
+create or replace function public.kite_dare_put(p_token text, p_to text, p_level int, p_score int) returns jsonb language plpgsql security definer set search_path = public, extensions as $$
+declare i bigint := kite_who(p_token); t bigint; d timestamptz := date_trunc(&#x27;day&#x27;, now() at time zone &#x27;Europe/Paris&#x27;) at time zone &#x27;Europe/Paris&#x27;;
+begin
+  if i is null then return jsonb_build_object(&#x27;err&#x27;, &#x27;session&#x27;); end if;
+  if p_level not between 0 and 60 or p_score not between 1 and 2000000000 then return jsonb_build_object(&#x27;err&#x27;, &#x27;Défi impossible.&#x27;); end if;
+  select id into t from kite_players where key = lower(btrim(coalesce(p_to,&#x27;&#x27;)));
+  if t is null or t = i then return jsonb_build_object(&#x27;err&#x27;, &#x27;Ce joueur n&#x27;&#x27;existe pas.&#x27;); end if;
+  if (select count(*) from kite_dare where sender = i and at &gt;= d) &gt;= 10 then return jsonb_build_object(&#x27;err&#x27;, &#x27;Assez de défis pour aujourd&#x27;&#x27;hui !&#x27;); end if;
+  if exists(select 1 from kite_dare where sender = i and receiver = t and got is null and at &gt; now() - interval &#x27;1 day&#x27;) then return jsonb_build_object(&#x27;err&#x27;, &#x27;Tu lui as déjà envoyé un défi. Attends sa réponse !&#x27;); end if;
+  insert into kite_dare(sender, receiver, level, score) values (i, t, p_level, p_score);
+  return jsonb_build_object(&#x27;ok&#x27;, true);
+end $$;
+create or replace function public.kite_dares(p_token text) returns jsonb language plpgsql security definer set search_path = public, extensions as $$
+declare i bigint := kite_who(p_token);
+begin
+  if i is null then return jsonb_build_object(&#x27;err&#x27;, &#x27;session&#x27;); end if;
+  delete from kite_dare where at &lt; now() - interval &#x27;7 days&#x27;;
+  return jsonb_build_object(
+    &#x27;in&#x27;, coalesce((select jsonb_agg(jsonb_build_object(&#x27;id&#x27;, d.id, &#x27;nick&#x27;, p.nick, &#x27;l&#x27;, d.level, &#x27;s&#x27;, d.score, &#x27;got&#x27;, d.got, &#x27;open&#x27;, d.got is null and d.at &gt; now() - interval &#x27;1 day&#x27;) order by d.at desc) from kite_dare d join kite_players p on p.id = d.sender where d.receiver = i), &#x27;[]&#x27;),
+    &#x27;out&#x27;, coalesce((select jsonb_agg(jsonb_build_object(&#x27;nick&#x27;, p.nick, &#x27;l&#x27;, d.level, &#x27;s&#x27;, d.score, &#x27;got&#x27;, d.got) order by d.at desc) from (select * from kite_dare where sender = i order by at desc limit 15) d join kite_players p on p.id = d.receiver), &#x27;[]&#x27;));
+end $$;
+create or replace function public.kite_dare_done(p_token text, p_id bigint, p_score int) returns jsonb language plpgsql security definer set search_path = public, extensions as $$
+declare i bigint := kite_who(p_token); r kite_dare;
+begin
+  if i is null then return jsonb_build_object(&#x27;err&#x27;, &#x27;session&#x27;); end if;
+  update kite_dare set got = greatest(0, least(coalesce(p_score,0), 2000000000)) where id = p_id and receiver = i and got is null and at &gt; now() - interval &#x27;1 day&#x27; returning * into r;
+  if r.id is null then return jsonb_build_object(&#x27;err&#x27;, &#x27;Ce défi est fini.&#x27;); end if;
+  return jsonb_build_object(&#x27;ok&#x27;, true, &#x27;win&#x27;, r.got &gt; r.score, &#x27;s&#x27;, r.score);
+end $$;
+
+-- Chat d&#x27;équipe : des messages tout prêts, pour l&#x27;équipe affichée
+create or replace function public.kite_tchat(p_token text, p_m int default null) returns jsonb language plpgsql security definer set search_path = public, extensions as $$
+declare i bigint := kite_who(p_token); t bigint;
+begin
+  if i is null then return jsonb_build_object(&#x27;err&#x27;, &#x27;session&#x27;); end if;
+  select team into t from kite_players where id = i;
+  if t is null then return jsonb_build_object(&#x27;err&#x27;, &#x27;Choisis d&#x27;&#x27;abord une équipe.&#x27;); end if;
+  if p_m is not null then
+    if p_m not between 0 and 39 then return jsonb_build_object(&#x27;err&#x27;, &#x27;Message inconnu.&#x27;); end if;
+    if exists(select 1 from kite_tchat where player = i and at &gt; now() - interval &#x27;3 seconds&#x27;) then return jsonb_build_object(&#x27;err&#x27;, &#x27;Doucement !&#x27;); end if;
+    insert into kite_tchat(team, player, m) values (t, i, p_m);
+    delete from kite_tchat where team = t and id not in (select id from kite_tchat where team = t order by at desc limit 40);
+  end if;
+  return jsonb_build_object(&#x27;l&#x27;, coalesce((select jsonb_agg(jsonb_build_object(&#x27;nick&#x27;, p.nick, &#x27;m&#x27;, c.m, &#x27;at&#x27;, c.at) order by c.at) from (select * from kite_tchat where team = t order by at desc limit 30) c join kite_players p on p.id = c.player), &#x27;[]&#x27;));
+end $$;
+
+-- Tournoi d&#x27;équipes du week-end : chaque partie du samedi et du dimanche donne des points à l&#x27;équipe affichée
+create or replace function public.kite_tw_add(p_token text, p_pts int) returns jsonb language plpgsql security definer set search_path = public, extensions as $$
+declare i bigint := kite_who(p_token); t bigint; w date := kite_wk(0); n int := least(greatest(coalesce(p_pts,0),0), 300); h kite_tw_hit;
+begin
+  if i is null then return jsonb_build_object(&#x27;err&#x27;, &#x27;session&#x27;); end if;
+  if extract(isodow from now() at time zone &#x27;Europe/Paris&#x27;) &lt; 6 or n = 0 then return &#x27;{}&#x27;::jsonb; end if;
+  select team into t from kite_players where id = i;
+  if t is null then return &#x27;{}&#x27;::jsonb; end if;
+  select * into h from kite_tw_hit where wk = w and player = i;
+  if h.player is not null and (h.at &gt; now() - interval &#x27;20 seconds&#x27; or h.pts &gt;= 6000) then return &#x27;{}&#x27;::jsonb; end if;
+  n := least(n, 6000 - coalesce(h.pts, 0));
+  insert into kite_tw_hit as x(wk, player, pts) values (w, i, n) on conflict (wk, player) do update set pts = x.pts + excluded.pts, at = now();
+  insert into kite_tw as x(wk, team, pts) values (w, t, n) on conflict (wk, team) do update set pts = x.pts + excluded.pts;
+  return jsonb_build_object(&#x27;ok&#x27;, n);
+end $$;
+create or replace function public.kite_tw(p_token text default &#x27;&#x27;) returns jsonb language plpgsql security definer set search_path = public, extensions as $$
+declare i bigint := kite_who(p_token); w0 date := kite_wk(0); w1 date := kite_wk(1); win bigint; prize int := 0;
+begin
+  select team into win from kite_tw where wk = w1 order by pts desc, team limit 1;
+  if i is not null and win is not null and exists(select 1 from kite_members where player = i and team = win) then
+    insert into kite_tw_hit as x(wk, player, pts, got) values (w1, i, 0, true) on conflict (wk, player) do update set got = true where not x.got;
+    if found then prize := 300; end if;
+  end if;
+  return jsonb_build_object(&#x27;prize&#x27;, prize,
+    &#x27;last&#x27;, (select jsonb_build_object(&#x27;name&#x27;, x.name, &#x27;flag&#x27;, x.flag, &#x27;pts&#x27;, w.pts) from kite_tw w join kite_teams x on x.id = w.team where w.wk = w1 and w.team = win),
+    &#x27;top&#x27;, coalesce((select jsonb_agg(jsonb_build_object(&#x27;name&#x27;, x.name, &#x27;flag&#x27;, x.flag, &#x27;pts&#x27;, w.pts) order by w.pts desc, x.name) from (select * from kite_tw where wk = w0 order by pts desc limit 10) w join kite_teams x on x.id = w.team), &#x27;[]&#x27;));
+end $$;
+
+grant execute on function public.kite_dare_put(text,text,int,int), public.kite_dares(text), public.kite_dare_done(text,bigint,int),
+  public.kite_tchat(text,int), public.kite_tw_add(text,int), public.kite_tw(text) to anon;
+notify pgrst, &#x27;reload schema&#x27;;
+</textarea>
+<script>b.onclick=async()=>{try{await navigator.clipboard.writeText(t.value);m.textContent='✓ Copié ! Va coller dans Supabase.'}catch(e){t.focus();t.select();t.setSelectionRange(0,t.value.length);document.execCommand('copy');m.textContent='✓ Copié (si ça ne marche pas, appuie longtemps dans la zone puis Tout sélectionner et Copier).'}}</script></body></html>
