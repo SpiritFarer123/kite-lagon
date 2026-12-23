@@ -1,0 +1,36 @@
+<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Kite Lagon : mise à jour v16</title>
+<style>body{font:17px system-ui,sans-serif;margin:16px;background:#eef8fb;color:#06364a}button{font:700 20px system-ui;padding:14px 22px;border:0;border-radius:14px;background:#0d6f8c;color:#fff;width:100%}textarea{width:100%;height:40vh;font:12px monospace;margin-top:12px}#m{font-weight:700;color:#0a7a3a}</style></head><body>
+<h1>Mise à jour v16</h1><ol><li>Touche <b>Copier</b>.</li><li>Va sur <b>supabase.com</b>, ton projet, puis <b>SQL Editor</b>.</li><li>Colle, puis touche <b>Run</b>.</li></ol>
+<button id="b">Copier</button><p id="m" role="status"></p><textarea id="t" readonly>-- v16 : photo de profil des amis, cadeau de bienvenue (parrainage)
+create table if not exists public.kite_refs(
+  player bigint primary key references public.kite_players on delete cascade, ref bigint not null references public.kite_players on delete cascade, at timestamptz not null default now());
+alter table public.kite_refs enable row level security;
+revoke all on public.kite_refs from anon, authenticated;
+
+-- L&#x27;apparence de quelques joueurs (pour afficher leur photo)
+create or replace function public.kite_faces(p_nicks text[]) returns jsonb language sql stable security definer set search_path = public, extensions as $$
+  select coalesce(jsonb_agg(jsonb_build_object(&#x27;nick&#x27;, nick, &#x27;w&#x27;, save-&gt;&#x27;w&#x27;)), &#x27;[]&#x27;::jsonb)
+  from kite_players where key in (select lower(btrim(x)) from unnest(coalesce(p_nicks, &#x27;{}&#x27;)) x limit 20) $$;
+
+-- Un nouveau joueur écrit le surnom de l&#x27;ami qui l&#x27;a invité : 200 pièces chacun (une seule fois, dans les 3 jours)
+create or replace function public.kite_ref(p_token text, p_nick text) returns jsonb language plpgsql security definer set search_path = public, extensions as $$
+declare i bigint := kite_who(p_token); r bigint; a timestamptz;
+begin
+  if i is null then return jsonb_build_object(&#x27;err&#x27;, &#x27;session&#x27;); end if;
+  if exists(select 1 from kite_refs where player = i) then return jsonb_build_object(&#x27;err&#x27;, &#x27;Tu as déjà reçu ton cadeau de bienvenue.&#x27;); end if;
+  select at into a from kite_players where id = i;
+  if a &lt; now() - interval &#x27;3 days&#x27; then return jsonb_build_object(&#x27;err&#x27;, &#x27;Le cadeau de bienvenue est pour les comptes de moins de 3 jours.&#x27;); end if;
+  select id into r from kite_players where key = lower(btrim(coalesce(p_nick,&#x27;&#x27;)));
+  if r is null then return jsonb_build_object(&#x27;err&#x27;, &#x27;Ce joueur n&#x27;&#x27;existe pas.&#x27;); end if;
+  if r = i then return jsonb_build_object(&#x27;err&#x27;, &#x27;Pas toi-même !&#x27;); end if;
+  if (select at from kite_players where id = r) &gt; a then return jsonb_build_object(&#x27;err&#x27;, &#x27;Ce joueur est arrivé après toi.&#x27;); end if;
+  if (select count(*) from kite_refs where ref = r and at &gt; now() - interval &#x27;1 day&#x27;) &gt;= 10 then return jsonb_build_object(&#x27;err&#x27;, &#x27;Réessaie demain.&#x27;); end if;
+  insert into kite_refs(player, ref) values (i, r);
+  insert into kite_gifts(sender, receiver, n) values (r, i, 200), (i, r, 200);
+  return jsonb_build_object(&#x27;ok&#x27;, true);
+end $$;
+
+grant execute on function public.kite_faces(text[]), public.kite_ref(text,text) to anon;
+notify pgrst, &#x27;reload schema&#x27;;
+</textarea>
+<script>b.onclick=async()=>{try{await navigator.clipboard.writeText(t.value);m.textContent='✓ Copié ! Va coller dans Supabase.'}catch(e){t.focus();t.select();t.setSelectionRange(0,t.value.length);document.execCommand('copy');m.textContent='✓ Copié (si ça ne marche pas, appuie longtemps dans la zone puis Tout sélectionner et Copier).'}}</script></body></html>
